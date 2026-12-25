@@ -60,12 +60,16 @@ In ELRS Configurator pick 3.6.x, the RadioMaster XR1, and RX-as-TX
 **internal** (full duplex). Use the same binding phrase and regulatory domain
 as the drone's receiver.
 
-```
-CP2102 TX  -> XR1 RX
-CP2102 RX  <- XR1 TX
-CP2102 GND -- XR1 GND
-5 V        -> XR1 5V
-```
+### Wiring
+
+![CP2102 to XR1 Nano wiring](docs/wiring.png)
+
+| CP2102 | XR1 Nano | Carries |
+|---|---|---|
+| 5V | 5V | power |
+| GND | GND | ground |
+| TXD | RX | commands to the XR1 |
+| RXD | TX | replies and link quality |
 
 Fit the antenna before applying power. The XR1 transmits as soon as the PC
 talks to it.
