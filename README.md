@@ -7,8 +7,9 @@ running ELRS *transmitter* firmware behind a CP2102 USB-UART adapter.
 ![topology](docs/topology.png)
 
 **Status:** on the bench, the Pocket works as the joystick and the XR1 (ELRS
-3.6.4) connects to the drone. Failsafe and flight are not tested yet, and the
-neural net is a stub that never takes control.
+3.6.4) connects to the drone. Sticks and arming work, and the motors stop when
+the CP2102 is unplugged. It has not been flown yet, and the neural net is a
+stub that never takes control.
 
 ## Safety: read this first
 
@@ -85,6 +86,13 @@ sudo usermod -aG dialout,input "$USER"     # then log out and in
 python3 host/elrs_tui.py --loopback        # no radio needed
 python3 host/elrs_tui.py                   # listen only
 python3 host/elrs_tui.py --allow-tx        # then press t to transmit
+```
+
+A laptop on battery may go to sleep while you fly, which cuts the link. On
+GNOME, prevent that with:
+
+```sh
+gnome-session-inhibit --inhibit idle:suspend python3 host/elrs_tui.py --allow-tx
 ```
 
 The default is 115200 baud; `--baud 400000` and `921600` are the other rates
