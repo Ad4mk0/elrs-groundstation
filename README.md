@@ -57,7 +57,7 @@ the throttle near hover while the net is flying.
 | Part | Get this | Shop |
 |---|---|---|
 | **RadioMaster XR1 Nano** (ELRS radio) | **2.4GHz** or **Dual-Band** type, for a 2.4 GHz drone | [Rotorama](https://www.rotorama.com/product/radiomaster-xr1-nano-elrs-dual) |
-| **CP2102 USB-UART adapter** | Any with a **5 V power pin and 3.3 V signals** | [Rotorama](https://www.rotorama.com/product/sequre-1-cp2102-module-1pcs) (Flywoo CP2102) |
+| **CP2102 USB-UART adapter** | Any with a **5 V power pin and 3.3 V signals** | [GME](https://www.gme.cz/v/1514887/prevodnik-usb-uart-s-cp2102) |
 
 You also need a RadioMaster Pocket with a USB data cable, an ELRS 3.x drone,
 thin wire and a soldering iron.
