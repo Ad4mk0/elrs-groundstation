@@ -6,8 +6,9 @@ running ELRS *transmitter* firmware behind a CP2102 USB-UART adapter.
 
 ![topology](docs/topology.png)
 
-**Status:** tested in software only. It has not yet been run with a real
-Pocket, XR1 or drone, and the neural net is a stub that never takes control.
+**Status:** on the bench, the Pocket works as the joystick and the XR1 (ELRS
+3.6.4) connects to the drone. Failsafe and flight are not tested yet, and the
+neural net is a stub that never takes control.
 
 ## Safety: read this first
 
@@ -65,7 +66,15 @@ CP2102 GND -- XR1 GND
 5 V        -> XR1 5V
 ```
 
-Fit the antenna before applying power.
+Fit the antenna before applying power. The XR1 transmits as soon as the PC
+talks to it.
+
+After a full erase the XR1 starts on **900 MHz** (`200 Low Band`). For a
+2.4 GHz drone its Packet Rate must be changed to a 2.4G option, such as
+`250 2.4G`.
+
+The XR1 and the Pocket share a binding UID. If the Pocket's Internal RF is
+on, the drone may connect to the Pocket instead.
 
 ## Run (Linux)
 
