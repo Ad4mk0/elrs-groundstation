@@ -1,20 +1,10 @@
 #!/usr/bin/env python3
-"""elrs-groundstation TUI.
+"""Fly through an XR1 Nano running ELRS *transmitter* firmware.
 
-Bidirectional CRSF plumbing for the XR1 Nano over the CP2102 UART:
+    Pocket (USB joystick) + neural net -> this app -> CP2102 -> XR1 -> drone
 
-    [controller] + [nn_stub]  --arbiter-->  CRSF encoder --/dev/ttyUSB0--> XR1
-                                 ^                                           |
-                                 |                                           v
-                                 +--- CRSF decoder <------------------- link stats
-
-Launch:
-    pip install --user textual pyserial evdev
-    python3 host/elrs_tui.py [--port /dev/ttyUSB0] [--baud 420000] [--allow-tx]
-
-Safety stance: TX is gated behind --allow-tx AND a runtime `t` toggle.
-The human controller always wins; a dedicated kill button latches kill
-until explicitly cleared.
+This file is only the display and keys. Decisions are in control.py and the
+100 Hz loop in link.py, so a slow terminal cannot delay the controls.
 """
 
 from __future__ import annotations
@@ -25,456 +15,162 @@ import pty
 import sys
 import threading
 import time
-from dataclasses import dataclass
+import tty
 from pathlib import Path
-from typing import Optional
 
-# Make sibling modules importable regardless of where you launch from.
-_HERE = Path(__file__).parent.resolve()
-if str(_HERE) not in sys.path:
-    sys.path.insert(0, str(_HERE))
+sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 try:
     import serial
     import serial.tools.list_ports
-except ImportError:
-    sys.exit("pyserial missing — install with: pip install --user pyserial")
-
-try:
     from textual.app import App, ComposeResult
     from textual.binding import Binding
-    from textual.message import Message
     from textual.widgets import Footer, Header, RichLog, Static
-except ImportError:
-    sys.exit("textual missing — install with: pip install --user textual")
+except ImportError as e:
+    sys.exit(f"{e.name} missing: pip install --user textual pyserial")
 
-import crsf
-from arbiter import (
-    Arbiter, ArbiterConfig, ArbiterInputs, Source,
-)
-from joystick import JoystickReader
+from crsf import CH_MAX, CH_MIN, ch_to_us
+from link import Link
 from nn_stub import NNStub
 
-
-CP2102_VID_PID = (0x10C4, 0xEA60)
-DEFAULT_BAUD = 420000
-TX_RATE_HZ = 100            # CRSF channels rate; 50..250 Hz is typical
-UI_REFRESH_HZ = 15
+BAUDS = (115200, 400000, 921600)        # rates an ELRS transmitter looks for
+NAMES = ("roll", "pitch", "throttle", "yaw", "ARM", "mode", "takeover", "spare")
+HELP = "t TX on/off · k KILL · c clear kill · q quit"
 
 
-def find_cp2102_port() -> Optional[str]:
+def find_port() -> str | None:
     for p in serial.tools.list_ports.comports():
-        if p.vid == CP2102_VID_PID[0] and p.pid == CP2102_VID_PID[1]:
+        if (p.vid, p.pid) == (0x10C4, 0xEA60):
             return p.device
-    import glob, platform
-    system = platform.system()
-    if system == "Linux":
-        hits = sorted(glob.glob("/dev/ttyUSB*"))
-    elif system == "Darwin":
-        hits = sorted(glob.glob("/dev/cu.usbserial*") + glob.glob("/dev/cu.SLAB_USBtoUART*"))
-    else:
-        hits = []
-    return hits[0] if hits else None
+    return None
 
 
-# ------------------------- serial worker thread -------------------------
+def open_loopback() -> serial.Serial:
+    """A fake serial port that echoes everything back."""
+    master, slave = pty.openpty()
+    tty.setraw(slave)
 
-@dataclass
-class SerialFrame(Message):
-    frame: crsf.Frame
-
-@dataclass
-class SerialLog(Message):
-    text: str
-
-
-class SerialWorker(threading.Thread):
-    """Owns the serial port. Reads frames and writes TX frames on demand.
-
-    TX is pumped from a callback the app sets via `set_tx_source`; when
-    TX is disabled, the callback is not called.
-    """
-
-    def __init__(self, app: "ElrsApp", port: str, baud: int, allow_tx: bool,
-                 loopback: bool) -> None:
-        super().__init__(name="SerialWorker", daemon=True)
-        self.app = app
-        self.port = port
-        self.baud = baud
-        self.allow_tx = allow_tx
-        self.loopback = loopback
-
-        self._stop = threading.Event()
-        self._tx_on = False
-        self._tx_source = None            # callable returning list[int] | None
-        self._ser: serial.Serial | None = None
-        self._loopback_fds: tuple[int, int] | None = None
-        self._parser = crsf.FrameParser()
-        self._last_tx = 0.0
-        self.rx_fps = 0.0
-        self.tx_fps = 0.0
-        self._rx_count = 0
-        self._tx_count = 0
-        self._fps_window_start = time.monotonic()
-        self._lock = threading.Lock()
-
-    # ---- public controls (main thread) ----
-
-    def set_tx_source(self, fn) -> None:
-        with self._lock:
-            self._tx_source = fn
-
-    def enable_tx(self, on: bool) -> bool:
-        if on and not self.allow_tx:
-            return False
-        with self._lock:
-            self._tx_on = bool(on)
-        return True
-
-    @property
-    def tx_enabled(self) -> bool:
-        return self._tx_on
-
-    def stop(self) -> None:
-        self._stop.set()
-
-    # ---- thread body ----
-
-    def run(self) -> None:
+    def echo() -> None:
         try:
-            self._open()
-        except Exception as e:
-            self._post_log(f"serial open failed: {e}")
-            return
-        self._post_log(f"serial open: {self.port} @ {self.baud} "
-                       f"{'[LOOPBACK]' if self.loopback else ''}")
-
-        tx_interval = 1.0 / TX_RATE_HZ
-        last_fps_log = time.monotonic()
-
-        while not self._stop.is_set():
-            # ---- read whatever's available (non-blocking-ish) ----
-            try:
-                n = self._ser.in_waiting if self._ser else 0
-                if n:
-                    data = self._ser.read(n)
-                    for fr in self._parser.feed(data):
-                        self._rx_count += 1
-                        self.app.post_message(SerialFrame(fr))
-            except (serial.SerialException, OSError) as e:
-                self._post_log(f"serial read error: {e}")
-                break
-
-            # ---- TX at fixed rate ----
-            now = time.monotonic()
-            if self._tx_on and (now - self._last_tx) >= tx_interval:
-                with self._lock:
-                    src = self._tx_source
-                chs = src() if src else None
-                if chs is not None and len(chs) == 16:
-                    try:
-                        self._ser.write(crsf.pack_channels(chs))
-                        self._tx_count += 1
-                    except (serial.SerialException, OSError) as e:
-                        self._post_log(f"serial write error: {e}")
-                        self._tx_on = False
-                self._last_tx = now
-
-            # ---- fps stats every second ----
-            if now - last_fps_log >= 1.0:
-                dt = now - self._fps_window_start
-                self.rx_fps = self._rx_count / dt if dt > 0 else 0
-                self.tx_fps = self._tx_count / dt if dt > 0 else 0
-                self._rx_count = 0
-                self._tx_count = 0
-                self._fps_window_start = now
-                last_fps_log = now
-
-            time.sleep(0.001)
-
-        self._close()
-
-    def _open(self) -> None:
-        if self.loopback:
-            master_fd, slave_fd = pty.openpty()
-            slave_name = os.ttyname(slave_fd)
-            self._loopback_fds = (master_fd, slave_fd)
-            self.port = slave_name
-            self._ser = serial.Serial(slave_name, self.baud, timeout=0)
-            # Also open the master end to echo frames back (for the test harness)
-            threading.Thread(target=self._loopback_echo, args=(master_fd,),
-                             name="LoopbackEcho", daemon=True).start()
-        else:
-            self._ser = serial.Serial(self.port, self.baud, timeout=0)
-
-    def _loopback_echo(self, master_fd: int) -> None:
-        """In loopback mode, mirror anything we write back as readable input."""
-        try:
-            while not self._stop.is_set():
-                try:
-                    data = os.read(master_fd, 4096)
-                    if data:
-                        os.write(master_fd, data)
-                except BlockingIOError:
-                    time.sleep(0.005)
-                except OSError:
-                    return
-        except Exception:
-            return
-
-    def _close(self) -> None:
-        try:
-            if self._ser:
-                self._ser.close()
-        except Exception:
+            while data := os.read(master, 4096):
+                os.write(master, data)
+        except OSError:
             pass
-        if self._loopback_fds:
-            for fd in self._loopback_fds:
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
 
-    def _post_log(self, text: str) -> None:
-        self.app.post_message(SerialLog(text))
-
-
-# ------------------------- Textual app -------------------------
-
-@dataclass
-class RxState:
-    link: crsf.LinkStats | None = None
-    last_channels: list[int] | None = None
-    frame_counts: dict[int, int] | None = None
-
-    def __post_init__(self) -> None:
-        if self.frame_counts is None:
-            self.frame_counts = {}
+    threading.Thread(target=echo, daemon=True).start()
+    return serial.Serial(os.ttyname(slave), 115200, timeout=0, write_timeout=0.02)
 
 
 class ElrsApp(App):
     CSS = """
-    Screen { layout: vertical; }
-    #status { height: 3; padding: 0 1; background: $panel; color: $text; }
-    #hint   { height: 1; padding: 0 1; color: $text-muted; }
-    #log    { height: 1fr; border: solid $primary; }
+    #status { height: 4; padding: 0 1; background: $panel; }
+    #channels { height: 9; padding: 0 1; }
+    #events { height: 1fr; border: solid $primary; }
     """
-
     BINDINGS = [
-        Binding("q", "quit_safe", "quit"),
-        Binding("space", "toggle_controller", "ctrl"),
-        Binding("k", "toggle_kill", "KILL"),
-        Binding("K", "disarm_kill", "un-kill"),
-        Binding("t", "toggle_tx", "TX"),
-        Binding("n", "toggle_nn", "NN"),
-        Binding("question_mark", "help", "help"),
+        Binding("t", "tx", "TX"),
+        Binding("k", "kill", "KILL", priority=True),
+        Binding("c", "clear_kill", "clear kill"),
+        Binding("q", "quit", "quit"),
+        Binding("ctrl+q", "quit", "quit", show=False, priority=True),
     ]
+    ENABLE_COMMAND_PALETTE = False
 
-    def __init__(self, port: str, baud: int, allow_tx: bool, loopback: bool) -> None:
+    def __init__(self, link: Link, where: str) -> None:
         super().__init__()
-        self._port = port
-        self._baud = baud
-        self._allow_tx = allow_tx
-        self._loopback = loopback
-
-        self._worker: SerialWorker | None = None
-        self._joystick = JoystickReader()
-        self._arbiter = Arbiter(ArbiterConfig())
-        self._nn = NNStub(self._arbiter.cfg.kill_channel, self._arbiter.cfg.arm_channel)
-
-        # UI toggles
-        self._controller_enabled = True   # the HUMAN input lane
-        self._nn_enabled = True
-        self._kill_requested = False      # one-shot through arbiter
-
-        # Latest frame from arbiter (for status + TX source)
-        self._last_output: list[int] | None = None
-        self._last_source = Source.FAILSAFE
-        self._last_notes: list[str] = []
-
-        self._rx = RxState()
-
-    # ---- layout ----
+        self.link = link
+        self.title = f"elrs-groundstation · {where}"
+        self._rate = (time.monotonic(), 0, 0.0)
 
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=False)
-        yield Static("", id="status")
-        yield Static("", id="hint")
-        yield RichLog(id="log", highlight=False, markup=False, max_lines=5000)
+        yield Header()
+        yield Static(id="status", markup=False)
+        yield Static(id="channels", markup=False)
+        yield RichLog(id="events", max_lines=2000)
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = f"elrs-groundstation · {self._port} @ {self._baud}"
-        self.query_one("#hint", Static).update(
-            "q quit · space ctrl · k KILL · K un-kill · t TX · n NN · ? help"
-        )
-        self._joystick.start()
-        self._worker = SerialWorker(self, self._port, self._baud,
-                                    self._allow_tx, self._loopback)
-        self._worker.set_tx_source(self._tx_source)
-        self._worker.start()
-        self._refresh_timer = self.set_interval(1 / UI_REFRESH_HZ, self._refresh)
-        self._log("ready. TX " + ("allowed" if self._allow_tx else "DISABLED (no --allow-tx)"))
+        self.say(HELP)
+        self.link.start()
+        self.set_interval(1 / 15, self.redraw)
 
-    # ---- actions ----
+    def say(self, text: str) -> None:
+        if text:
+            self.query_one("#events", RichLog).write(f"{time.strftime('%H:%M:%S')} {text}")
 
-    def action_quit_safe(self) -> None:
-        # Send one failsafe frame before shutdown (if TX was enabled).
-        if self._worker and self._worker.tx_enabled:
-            try:
-                self._worker._ser.write(crsf.pack_channels(
-                    crsf.failsafe_channels(self._arbiter.cfg.kill_channel,
-                                           self._arbiter.cfg.arm_channel)
-                ))
-            except Exception:
-                pass
-        if self._worker:
-            self._worker.stop()
-        self._joystick.stop()
+    def action_tx(self) -> None:
+        self.say(self.link.set_tx(not self.link.tx_on))
+
+    def action_kill(self) -> None:
+        self.link.kill()
+        self.say("KILL: sending disarm until cleared with c")
+
+    def action_clear_kill(self) -> None:
+        ok = self.link.clear_kill()
+        self.say("kill cleared" if ok else "not cleared: Pocket must be connected, arm switch off")
+
+    async def action_quit(self) -> None:
+        if not self.link.can_quit():
+            self.say("still armed: disarm first (or press k to kill)")
+            return
+        self.link.stop()
         self.exit()
 
-    def action_toggle_controller(self) -> None:
-        self._controller_enabled = not self._controller_enabled
-        self._log(f"controller: {'HUMAN' if self._controller_enabled else 'IDLE'}")
+    def redraw(self) -> None:
+        link, now = self.link, time.monotonic()
+        while link.log:
+            self.say(link.log.popleft())
+        t0, n0, fps = self._rate
+        if now - t0 >= 1:
+            fps = (link.sent - n0) / (now - t0)
+            self._rate = (now, link.sent, fps)
 
-    def action_toggle_kill(self) -> None:
-        self._kill_requested = True
-        self._log("KILL requested (via UI)")
-
-    def action_disarm_kill(self) -> None:
-        self._arbiter.disarm_kill()
-        self._log("KILL cleared")
-
-    def action_toggle_tx(self) -> None:
-        if not self._allow_tx:
-            self._log("TX blocked: launch with --allow-tx to enable")
-            return
-        new = not self._worker.tx_enabled
-        if self._worker.enable_tx(new):
-            self._log(f"TX {'ENABLED' if new else 'disabled'}")
-
-    def action_toggle_nn(self) -> None:
-        self._nn_enabled = not self._nn_enabled
-        self._log(f"NN: {'enabled' if self._nn_enabled else 'disabled'}")
-
-    def action_help(self) -> None:
-        self._log("keys: q quit · space ctrl lane · k KILL latch · K clear kill "
-                  "· t TX toggle · n NN lane · ? help")
-
-    # ---- serial messages ----
-
-    def on_serial_frame(self, msg: "SerialFrame") -> None:
-        fr = msg.frame
-        self._rx.frame_counts[fr.type] = self._rx.frame_counts.get(fr.type, 0) + 1
-        if fr.type == crsf.FrameType.LINK_STATISTICS:
-            try:
-                self._rx.link = crsf.parse_link_stats(fr.payload)
-            except ValueError as e:
-                self._log(f"bad link stats frame: {e}")
-        elif fr.type == crsf.FrameType.RC_CHANNELS_PACKED:
-            try:
-                self._rx.last_channels = crsf.unpack_channels(fr.payload)
-            except ValueError:
-                pass
-
-    def on_serial_log(self, msg: "SerialLog") -> None:
-        self._log(msg.text)
-
-    # ---- periodic refresh ----
-
-    def _refresh(self) -> None:
-        self._run_arbiter_once()
-        self._update_status()
-
-    def _run_arbiter_once(self) -> None:
-        snap = self._joystick.snapshot()
-        inp = ArbiterInputs(
-            controller_connected=snap.connected and self._controller_enabled,
-            controller_axes=snap.axes,
-            controller_buttons=snap.buttons,
-            controller_fresh_monotonic=snap.last_event_monotonic,
-            nn_channels=self._nn.channels()[0] if self._nn_enabled else None,
-            nn_fresh_monotonic=time.monotonic(),
-            nn_enabled=self._nn_enabled,
-            kill_from_ui=self._kill_requested,
-        )
-        self._kill_requested = False  # one-shot latch consumed
-        out = self._arbiter.arbitrate(inp)
-        self._last_output = out.channels
-        if out.source != self._last_source:
-            self._log(f"source: {self._last_source.value} → {out.source.value}"
-                      + (f" ({', '.join(out.notes)})" if out.notes else ""))
-            self._last_source = out.source
-
-    def _tx_source(self) -> list[int] | None:
-        return self._last_output
-
-    def _update_status(self) -> None:
-        link = self._rx.link
-        snap = self._joystick.snapshot()
-        tx_on = bool(self._worker and self._worker.tx_enabled)
-        rx_fps = self._worker.rx_fps if self._worker else 0
-        tx_fps = self._worker.tx_fps if self._worker else 0
-
-        line1 = (
-            f"CTRL: {self._last_source.value:<8s} · "
-            f"KILL: {'LATCHED' if self._arbiter.is_killed() else 'armed  '} · "
-            f"TX: {'ENABLED ' if tx_on else 'disabled'} · "
-            f"NN: {'on ' if self._nn_enabled else 'off'} · "
-            f"JS: {snap.name or '(none)'}"
-        )
-        if link:
-            line2 = (
-                f"LINK: RSSI1 {link.uplink_rssi_ant1:4d} dBm · "
-                f"LQ {link.uplink_lq:3d} · SNR {link.uplink_snr:+3d} dB · "
-                f"mode {link.rf_mode} · TXpw {link.uplink_tx_power}"
-            )
+        d, s = link.decision, link.link_stats
+        if s and now - link.link_stats_at < 2:
+            radio = (f"LQ {s.uplink_lq}% · RSSI {s.uplink_rssi_ant1} dBm · "
+                     f"SNR {s.uplink_snr} dB")
         else:
-            line2 = "LINK: no LINK_STATISTICS frames received yet"
-        line3 = (
-            f"RATE: in {rx_fps:5.1f} fps · out {tx_fps:5.1f} fps · "
-            f"frames by type: " + ", ".join(
-                f"{crsf.FrameType(t).name if t in crsf.FrameType._value2member_map_ else f'0x{t:02X}'}={n}"
-                for t, n in sorted(self._rx.frame_counts.items())
-            )
-        )
-        self.query_one("#status", Static).update(f"{line1}\n{line2}\n{line3}")
+            radio = "no link data from the XR1"
+        self.query_one("#status", Static).update(
+            f"IN CONTROL: {d.source.value}   {d.note}\n"
+            f"TX: {'ON' if link.tx_on else 'off'} ({fps:.0f}/s)   "
+            f"ARMED: {'YES' if link.control.armed else 'no'}   "
+            f"Pocket: {link.pocket_name or 'not found'}\n"
+            f"Radio: {radio}\n"
+            + (link.failed or "Received: "
+               + (", ".join(f"{k} {v}" for k, v in sorted(link.frames.items())) or "nothing")))
+        if d.channels is None:
+            text = "nothing to send"
+        else:
+            text = "\n".join(
+                f"CH{i + 1} {NAMES[i]:<9}{ch_to_us(v):5d} "
+                + "█" * round((v - CH_MIN) / (CH_MAX - CH_MIN) * 30)
+                for i, v in enumerate(d.channels[:8]))
+        self.query_one("#channels", Static).update(text)
 
-    # ---- logging ----
-
-    def _log(self, text: str) -> None:
-        stamp = time.strftime("%H:%M:%S")
-        try:
-            self.query_one("#log", RichLog).write(f"{stamp} {text}")
-        except Exception:
-            pass
-
-
-# ------------------------- entry point -------------------------
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="elrs-groundstation TUI")
-    ap.add_argument("--port", default=None,
-                    help="serial port (auto-detects CP2102 10c4:ea60 if omitted)")
-    ap.add_argument("--baud", type=int, default=DEFAULT_BAUD,
-                    help=f"baud rate (default {DEFAULT_BAUD})")
-    ap.add_argument("--allow-tx", action="store_true",
-                    help="allow enabling TX from the TUI; off by default")
-    ap.add_argument("--loopback", action="store_true",
-                    help="use a pty loopback instead of a real device (dev/test)")
-    args = ap.parse_args()
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", help="serial port (default: find the CP2102)")
+    ap.add_argument("--baud", type=int, choices=BAUDS, default=115200)
+    ap.add_argument("--joystick", help="/dev/input/eventN (default: find the Pocket)")
+    ap.add_argument("--allow-tx", action="store_true", help="allow the t key to transmit")
+    ap.add_argument("--loopback", action="store_true", help="no radio: echo frames back")
+    a = ap.parse_args()
 
-    if args.loopback:
-        port = "(pty-loopback)"
+    if a.loopback:
+        ser, where = open_loopback(), "loopback"
     else:
-        port = args.port or find_cp2102_port()
+        port = a.port or find_port()
         if port is None:
-            sys.exit("no serial port found (expected CP2102 10c4:ea60). "
-                     "Plug the adapter or pass --port.")
-
-    app = ElrsApp(port=port, baud=args.baud,
-                  allow_tx=args.allow_tx, loopback=args.loopback)
-    app.run()
+            sys.exit("CP2102 not found. Plug it in, pass --port, or try --loopback.")
+        try:
+            ser = serial.Serial(port, a.baud, timeout=0, write_timeout=0.02)
+        except serial.SerialException as e:
+            sys.exit(str(e))
+        where = f"{port} @ {a.baud}"
+    ElrsApp(Link(ser, NNStub(), a.allow_tx, a.joystick), where).run()
 
 
 if __name__ == "__main__":

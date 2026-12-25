@@ -36,11 +36,9 @@ CH_MIN = 172                # ~988 us
 CH_MID = 992                # ~1500 us
 CH_MAX = 1811               # ~2012 us
 
-# Safe failsafe values the arbiter also uses
-FAILSAFE_THROTTLE = CH_MIN  # throttle zero
-FAILSAFE_CENTER = CH_MID    # AETR centers
-FAILSAFE_KILL_HIGH = CH_MAX # kill channel HIGH = killed
-FAILSAFE_ARM_LOW = CH_MIN   # arm channel LOW = disarmed
+# A frame may start with any of these. ELRS transmitters address their
+# replies to the handset (0xEA); receivers use 0xC8.
+FRAME_STARTS = (SYNC, ADDR_RADIO_TX, ADDR_HANDSET)
 
 
 class FrameType(IntEnum):
@@ -212,7 +210,7 @@ class FrameParser:
             # Hunt for sync.
             if not self._buf:
                 return
-            if self._buf[0] != SYNC:
+            if self._buf[0] not in FRAME_STARTS:
                 self._buf.pop(0)
                 continue
             if len(self._buf) < 2:
@@ -236,16 +234,14 @@ class FrameParser:
             yield frame
 
 
-# -------- convenience failsafe --------
+# -------- disarmed frame --------
 
-def failsafe_channels(kill_channel: int = 5, arm_channel: int = 6) -> list[int]:
-    """A fully-defined failsafe channel set.
+def disarmed_channels() -> list[int]:
+    """Sticks centred, throttle at minimum, every switch LOW.
 
-    Channel numbering is 1-indexed in the UI, 0-indexed in the list.
-    AETR layout: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw.
+    CH5 (AUX1) is the arm channel: ELRS itself treats CH5 HIGH as armed,
+    so LOW is the only safe value for it.
     """
-    ch = [FAILSAFE_CENTER] * 16
-    ch[2] = FAILSAFE_THROTTLE                # throttle to minimum
-    ch[kill_channel - 1] = FAILSAFE_KILL_HIGH
-    ch[arm_channel - 1] = FAILSAFE_ARM_LOW
+    ch = [CH_MIN] * 16
+    ch[0] = ch[1] = ch[3] = CH_MID           # roll, pitch, yaw
     return ch

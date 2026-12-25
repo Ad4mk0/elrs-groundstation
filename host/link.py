@@ -1,0 +1,148 @@
+"""100 Hz control loop: read Pocket, decide, send. Separate from the UI.
+
+Every frame is built from a fresh read immediately before it is sent. No
+frame is ever stored and repeated, so if this loop stops, sending stops.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import Counter, deque
+
+import serial
+
+import crsf
+from control import Control, Decision, Source
+from pocket import Pocket, find_pocket
+
+RATE_HZ = 100
+
+
+class Link(threading.Thread):
+    def __init__(self, ser, nn, allow_tx: bool, joystick: str | None = None) -> None:
+        super().__init__(name="ControlLoop", daemon=True)
+        self.ser, self.nn, self.allow_tx = ser, nn, allow_tx
+        self.control = Control()
+        self.decision = Decision(None, Source.NO_POCKET)
+        self.tx_on = False
+        self.link_stats: crsf.LinkStats | None = None
+        self.link_stats_at = 0.0
+        self.frames: Counter = Counter()
+        self.sent = 0
+        self.failed: str | None = None
+        self.pocket_name = ""
+        self.log: deque[str] = deque(maxlen=500)
+        self._joystick = joystick
+        self._pocket: Pocket | None = None
+        self._axes: list[int] | None = None
+        self._next_scan = 0.0
+        self._last_problem = ""
+        self._parser = crsf.FrameParser()
+        self._lock = threading.Lock()
+        self._halt = threading.Event()
+
+    # ---- called from the UI ----
+
+    def set_tx(self, on: bool) -> str:
+        with self._lock:
+            if on == self.tx_on:
+                return ""
+            if on:
+                if not self.allow_tx:
+                    return "TX blocked: start with --allow-tx"
+                if self.failed:
+                    return f"TX blocked: {self.failed}"
+                if self.decision.channels is None:
+                    return f"TX blocked: {self.decision.source.value}"
+                if self.control.armed:
+                    return "TX blocked: arm switch is on"
+            elif self.control.armed:
+                return "TX stays on: disarm first (or press k to kill)"
+            self.tx_on = on
+            return "TX ENABLED" if on else "TX disabled"
+
+    def kill(self) -> None:
+        with self._lock:
+            self.control.kill()
+
+    def clear_kill(self) -> bool:
+        with self._lock:
+            return self.control.clear_kill(self._axes)
+
+    def can_quit(self) -> bool:
+        with self._lock:
+            return not (self.tx_on and self.control.armed)
+
+    def stop(self) -> None:
+        self._halt.set()
+
+    # ---- loop ----
+
+    def run(self) -> None:
+        period = 1 / RATE_HZ
+        try:
+            while not self._halt.is_set():
+                started = time.monotonic()
+                self.tick(started)
+                self._halt.wait(max(0.0, period - (time.monotonic() - started)))
+        except Exception as e:                      # stop sending, say why
+            self.failed = f"control loop stopped: {e}"
+            self.log.append(self.failed)
+        finally:
+            self.tx_on = False
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+
+    def tick(self, now: float) -> None:
+        self._receive(now)
+        axes = self._read_pocket(now)
+        nn = self.nn.latest()
+        with self._lock:
+            self._axes = axes
+            d = self.control.step(axes, nn, time.monotonic())
+            if (d.source, d.note) != (self.decision.source, self.decision.note):
+                self.log.append(f"{d.source.value}" + (f": {d.note}" if d.note else ""))
+            self.decision = d
+            if self.tx_on and d.channels is not None:
+                try:
+                    self.ser.write(crsf.pack_channels(d.channels))
+                    self.sent += 1
+                except serial.SerialTimeoutException:
+                    self.ser.reset_output_buffer()  # drop it, never queue old frames
+
+    def _read_pocket(self, now: float) -> list[int] | None:
+        try:
+            if self._pocket is None:
+                if now < self._next_scan:
+                    return None
+                self._next_scan = now + 1.0
+                path = self._joystick or find_pocket()
+                if path is None:
+                    return None
+                self._pocket = Pocket(path)
+                self.pocket_name = self._pocket.name
+                self._last_problem = ""
+                self.log.append(f"Pocket connected: {self.pocket_name}")
+            return self._pocket.read()
+        except OSError as e:
+            if self._pocket is not None:
+                self._pocket.close()
+                self._pocket = None
+                self.pocket_name = ""
+            if str(e) != self._last_problem:
+                self._last_problem = str(e)
+                self.log.append(f"Pocket: {e}")
+            return None
+
+    def _receive(self, now: float) -> None:
+        n = self.ser.in_waiting
+        if not n:
+            return
+        for fr in self._parser.feed(self.ser.read(n)):
+            self.frames[fr.type_name] += 1
+            if fr.type == crsf.FrameType.LINK_STATISTICS and len(fr.payload) == 10:
+                self.link_stats = crsf.parse_link_stats(fr.payload)
+                self.link_stats_at = now

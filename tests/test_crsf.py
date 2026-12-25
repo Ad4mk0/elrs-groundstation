@@ -177,16 +177,21 @@ def test_us_round_trip():
         assert abs(back - us) <= 1, (us, v, back)
 
 
-# -------- failsafe --------
+# -------- disarmed frame --------
 
-def test_failsafe_channels_default():
-    ch = crsf.failsafe_channels(kill_channel=5, arm_channel=6)
-    assert ch[0] == crsf.CH_MID        # roll center
-    assert ch[1] == crsf.CH_MID        # pitch center
-    assert ch[2] == crsf.CH_MIN        # throttle zero
-    assert ch[3] == crsf.CH_MID        # yaw center
-    assert ch[4] == crsf.CH_MAX        # kill HIGH
-    assert ch[5] == crsf.CH_MIN        # arm LOW
+def test_disarmed_channels():
+    ch = crsf.disarmed_channels()
+    assert ch[0] == ch[1] == ch[3] == crsf.CH_MID
+    assert ch[2] == crsf.CH_MIN        # throttle
+    assert ch[4] == crsf.CH_MIN        # CH5 LOW = disarmed in ELRS
+    assert len(ch) == 16
+
+
+def test_parser_accepts_transmitter_replies():
+    # ELRS TX modules start replies with 0xEA; CRC excludes that byte.
+    f = bytearray(crsf._frame(crsf.FrameType.LINK_STATISTICS, bytes(10)))
+    f[0] = 0xEA
+    assert [x.type for x in crsf.FrameParser().feed(bytes(f))] == [0x14]
 
 
 if __name__ == "__main__":

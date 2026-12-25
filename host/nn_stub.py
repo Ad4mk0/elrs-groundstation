@@ -1,26 +1,25 @@
-"""Neural-net channel source — stub only in Phase 1.
+"""Where the neural net plugs in. The stub never has a command to offer.
 
-Always returns explicit failsafe channel values. Safe to leave selected
-with TX enabled; the output does not fly.
-
-Future: replace the body of `channels()` with a client for the real NN
-process (ZMQ PUB/SUB or a plain TCP socket publishing one 16-int JSON
-array per frame). The interface here stays the same: a method returning
-(channels, fresh_monotonic).
+A real source keeps the newest command and the time.monotonic() at which it
+was produced. It only ever supplies the four sticks; arming, flight mode and
+the takeover switch always come from the Pocket.
 """
 
 from __future__ import annotations
 
-import time
+from dataclasses import dataclass
 
-from crsf import failsafe_channels
+
+@dataclass(frozen=True)
+class Sticks:
+    """Each value is -1.0 .. +1.0. Throttle -1.0 is motors at minimum."""
+    roll: float
+    pitch: float
+    throttle: float
+    yaw: float
+    at: float               # time.monotonic() when the net produced this
 
 
 class NNStub:
-    """No-op NN source that returns a safe channel vector."""
-
-    def __init__(self, kill_channel: int = 5, arm_channel: int = 6) -> None:
-        self._failsafe = failsafe_channels(kill_channel, arm_channel)
-
-    def channels(self) -> tuple[list[int], float]:
-        return list(self._failsafe), time.monotonic()
+    def latest(self) -> Sticks | None:
+        return None
