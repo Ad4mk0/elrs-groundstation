@@ -1,8 +1,24 @@
 # elrs-groundstation
 
-Fly an ELRS drone from a PC, with a neural net or a **RadioMaster Pocket**
-in control. The Pocket is a USB joystick; the radio link is an **XR1 Nano**
-running ELRS *transmitter* firmware behind a CP2102 USB-UART adapter.
+Fly an ExpressLRS drone from a Linux PC, and take over by hand at any time.
+
+## Description
+
+This app sits between you, a program and your drone. A **RadioMaster Pocket**
+plugs in over USB as a joystick, and the PC sends its stick movements to the
+drone through a tiny **XR1 Nano** running ELRS *transmitter* firmware.
+
+A switch on the Pocket is meant to hand the four sticks to a neural net, and
+back to you. The net is not built yet, but everything around it is:
+
+- 100 Hz control loop, separate from the terminal display
+- takeover switch, with arming and flight mode always on the Pocket
+- goes silent if the Pocket is lost, so the drone's own failsafe runs
+- live channels, link quality and a kill key
+- loopback mode to try it without a radio
+
+For the drone's video, see
+[c5vrx-groundstation](https://github.com/Ad4mk0/c5vrx-groundstation).
 
 ![topology](docs/topology.png)
 
@@ -35,6 +51,23 @@ What the app does:
 
 If the net drops out, control returns to your sticks **where they are**. Keep
 the throttle near hover while the net is flying.
+
+## Where to buy
+
+Links checked December 2026. They are not affiliate links, and other shops
+sell the same parts.
+
+| Part | Get this | Shops |
+|---|---|---|
+| **RadioMaster XR1 Nano** | **2.4GHz** or **Dual-Band**, for a 2.4 GHz drone. FCC or LBT to match the drone's receiver | [RadioMaster](https://radiomasterrc.com/products/xr1-nano-multi-frequency-expresslrs-receiver), [GetFPV](https://www.getfpv.com/radios/receivers/radiomaster-xr1-nano-multi-frequency-elrs-2-4ghz-sub-g-900mhz-dual-band-receiver.html) (dual-band) |
+| **RadioMaster Pocket** | Any version works as the USB joystick. Choose **ELRS** to also fly without the PC | [HobbyRC](https://www.hobbyrc.co.uk/radiomaster-pocket-transmitter-elrs-clear) (UK), [Progressive RC](https://www.progressiverc.com/products/radiomaster-pocket) (US) |
+| **CP2102 USB-UART adapter** | **5 V power pin and 3.3 V signals.** Most cheap CP2102 modules work | [Pololu 1317](https://www.pololu.com/product/1317) (CP2102N; its 5 V pin is labelled VBUS) |
+
+You also need an ELRS 3.x drone with its props off for setup, a USB data
+cable for the Pocket, thin wire and a soldering iron.
+
+**Check the adapter's signal voltage.** Some have a 3.3 V / 5 V jumper. The
+XR1's ESP32-C3 uses 3.3 V signals, so 5 V on its RX pad could damage it.
 
 ## Pocket setup
 
