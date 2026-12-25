@@ -54,17 +54,13 @@ the throttle near hover while the net is flying.
 
 ## Where to buy
 
-Links checked December 2026. They are not affiliate links, and other shops
-sell the same parts.
-
-| Part | Get this | Shops |
+| Part | Get this | Shop |
 |---|---|---|
-| **RadioMaster XR1 Nano** | **2.4GHz** or **Dual-Band**, for a 2.4 GHz drone. FCC or LBT to match the drone's receiver | [RadioMaster](https://radiomasterrc.com/products/xr1-nano-multi-frequency-expresslrs-receiver), [GetFPV](https://www.getfpv.com/radios/receivers/radiomaster-xr1-nano-multi-frequency-elrs-2-4ghz-sub-g-900mhz-dual-band-receiver.html) (dual-band) |
-| **RadioMaster Pocket** | Any version works as the USB joystick. Choose **ELRS** to also fly without the PC | [HobbyRC](https://www.hobbyrc.co.uk/radiomaster-pocket-transmitter-elrs-clear) (UK), [Progressive RC](https://www.progressiverc.com/products/radiomaster-pocket) (US) |
-| **CP2102 USB-UART adapter** | **5 V power pin and 3.3 V signals.** Most cheap CP2102 modules work | [Pololu 1317](https://www.pololu.com/product/1317) (CP2102N; its 5 V pin is labelled VBUS) |
+| **RadioMaster XR1 Nano** (ELRS radio) | **2.4GHz** or **Dual-Band** type, for a 2.4 GHz drone | [Rotorama](https://www.rotorama.com/product/radiomaster-xr1-nano-elrs-dual) |
+| **CP2102 USB-UART adapter** | Any with a **5 V power pin and 3.3 V signals** | [Rotorama](https://www.rotorama.com/product/sequre-1-cp2102-module-1pcs) (Flywoo CP2102) |
 
-You also need an ELRS 3.x drone with its props off for setup, a USB data
-cable for the Pocket, thin wire and a soldering iron.
+You also need a RadioMaster Pocket with a USB data cable, an ELRS 3.x drone,
+thin wire and a soldering iron.
 
 **Check the adapter's signal voltage.** Some have a 3.3 V / 5 V jumper. The
 XR1's ESP32-C3 uses 3.3 V signals, so 5 V on its RX pad could damage it.
