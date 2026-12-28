@@ -1,0 +1,22 @@
+[project]
+name = "elrs-groundstation"
+version = "0.1.0"
+description = "Fly an ExpressLRS drone from a PC through an XR1 Nano, with manual takeover."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["pyserial>=3.5"]
+
+[project.optional-dependencies]
+tui = ["textual"]
+
+[project.scripts]
+elrs-groundstation = "elrs_groundstation.elrs_tui:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["elrs_groundstation"]

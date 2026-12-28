@@ -47,7 +47,8 @@ What the app does:
 | Pocket unplugged | sends nothing, so the drone's failsafe runs |
 | Arm switch already on at start or reconnect | sends nothing until it is off |
 | `k` | sends disarm until cleared with `c` (arm switch must be off). **Motors stop.** |
-| Control loop freezes | nothing is sent; old frames are never repeated |
+| Control loop freezes while armed | sends disarm after 0.1 s and stays killed until `c`. **Motors stop.** |
+| Control loop freezes while disarmed | nothing is sent; old frames are never repeated |
 
 If the net drops out, control returns to your sticks **where they are**. Keep
 the throttle near hover while the net is flying.
@@ -113,19 +114,20 @@ on, the drone may connect to the Pocket instead.
 ## Run (Linux)
 
 ```sh
-pip install --user textual pyserial
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e '.[tui]'
 sudo usermod -aG dialout,input "$USER"     # then log out and in
 
-python3 host/elrs_tui.py --loopback        # no radio needed
-python3 host/elrs_tui.py                   # listen only
-python3 host/elrs_tui.py --allow-tx        # then press t to transmit
+python3 -m elrs_groundstation --loopback        # no radio needed
+python3 -m elrs_groundstation                   # listen only
+python3 -m elrs_groundstation --allow-tx        # then press t to transmit
 ```
 
 A laptop on battery may go to sleep while you fly, which cuts the link. On
 GNOME, prevent that with:
 
 ```sh
-gnome-session-inhibit --inhibit idle:suspend python3 host/elrs_tui.py --allow-tx
+gnome-session-inhibit --inhibit idle:suspend python3 -m elrs_groundstation --allow-tx
 ```
 
 The default is 115200 baud; `--baud 400000` and `921600` are the other rates
@@ -143,14 +145,28 @@ python3 tests/test_control.py
 
 ## Layout
 
+In `elrs_groundstation/`:
+
 ```
-host/elrs_tui.py   display and keys
-host/link.py       100 Hz loop: read Pocket, decide, send
-host/control.py    who is in control, and all safety rules
-host/pocket.py     Pocket USB joystick reader
-host/nn_stub.py    where the neural net plugs in
-host/crsf.py       CRSF encoding and parsing
+elrs_tui.py   display and keys
+link.py       100 Hz loop: read Pocket, decide, send
+control.py    who is in control, and all safety rules
+pocket.py     Pocket USB joystick reader
+nn_stub.py    where the neural net plugs in
+crsf.py       CRSF encoding and parsing
 ```
+
+## Use from another program
+
+```sh
+pip install "elrs-groundstation @ https://github.com/Ad4mk0/elrs-groundstation/archive/refs/tags/<tag>.tar.gz"
+```
+
+`elrs_groundstation.link.Link` is the whole control path without the display.
+The built-in Pocket reader is Linux only. On macOS, or with another
+controller, pass `open_input`: a function returning an object with `name`,
+`read()` and `close()` (see `StickInput` in `link.py`), or None if nothing is
+connected yet.
 
 To connect a real net, replace `NNStub` with an object whose `latest()`
 returns the newest `Sticks` without blocking.

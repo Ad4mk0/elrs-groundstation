@@ -16,9 +16,6 @@ import sys
 import threading
 import time
 import tty
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 try:
     import serial
@@ -27,11 +24,11 @@ try:
     from textual.binding import Binding
     from textual.widgets import Footer, Header, RichLog, Static
 except ImportError as e:
-    sys.exit(f"{e.name} missing: pip install --user textual pyserial")
+    sys.exit(f"{e.name} missing: pip install 'elrs-groundstation[tui]'")
 
-from crsf import CH_MAX, CH_MIN, ch_to_us
-from link import Link
-from nn_stub import NNStub
+from .crsf import CH_MAX, CH_MIN, ch_to_us
+from .link import Link
+from .nn_stub import NNStub
 
 BAUDS = (115200, 400000, 921600)        # rates an ELRS transmitter looks for
 NAMES = ("roll", "pitch", "throttle", "yaw", "ARM", "mode", "takeover", "spare")

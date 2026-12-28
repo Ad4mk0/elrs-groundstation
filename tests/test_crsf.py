@@ -13,10 +13,10 @@ import os
 import random
 import sys
 
-# Make `host/` importable without turning the repo into a package.
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "host"))
+# Run against this checkout without installing it.
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import crsf  # noqa: E402
+from elrs_groundstation import crsf  # noqa: E402
 
 
 # -------- CRC-8/DVB-S2 known vectors --------
