@@ -47,7 +47,8 @@ What the app does:
 | Pocket unplugged | sends nothing, so the drone's failsafe runs |
 | Arm switch already on at start or reconnect | sends nothing until it is off |
 | `k` | sends disarm until cleared with `c` (arm switch must be off). **Motors stop.** |
-| Control loop freezes | nothing is sent; old frames are never repeated |
+| Control loop freezes while armed | sends disarm after 0.1 s and stays killed until `c`. **Motors stop.** |
+| Control loop freezes while disarmed | nothing is sent; old frames are never repeated |
 
 If the net drops out, control returns to your sticks **where they are**. Keep
 the throttle near hover while the net is flying.

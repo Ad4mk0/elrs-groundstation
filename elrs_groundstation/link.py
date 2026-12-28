@@ -1,7 +1,9 @@
 """100 Hz control loop: read Pocket, decide, send. Separate from the UI.
 
 Every frame is built from a fresh read immediately before it is sent. No
-frame is ever stored and repeated, so if this loop stops, sending stops.
+stick frame is ever stored and repeated. If this loop stops while armed, a
+second thread sends disarm, because silence would leave the XR1 repeating the
+last command for up to a second.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from .control import Control, Decision, Source
 from .pocket import Pocket, find_pocket
 
 RATE_HZ = 100
+STALL_S = 0.1
 
 
 class Link(threading.Thread):
@@ -41,6 +44,7 @@ class Link(threading.Thread):
         self._parser = crsf.FrameParser()
         self._lock = threading.Lock()
         self._halt = threading.Event()
+        self._ticked = 0.0
 
     # ---- called from the UI ----
 
@@ -81,20 +85,52 @@ class Link(threading.Thread):
 
     def run(self) -> None:
         period = 1 / RATE_HZ
+        self._ticked = time.monotonic()
+        threading.Thread(target=self._watch, name="StallWatch", daemon=True).start()
         try:
             while not self._halt.is_set():
                 started = time.monotonic()
                 self.tick(started)
+                self._ticked = time.monotonic()
                 self._halt.wait(max(0.0, period - (time.monotonic() - started)))
         except Exception as e:                      # stop sending, say why
             self.failed = f"control loop stopped: {e}"
             self.log.append(self.failed)
+            self._disarm_before_close()
         finally:
-            self.tx_on = False
+            with self._lock:
+                self.tx_on = False
             try:
                 self.ser.close()
             except Exception:
                 pass
+
+    def _watch(self) -> None:
+        while self.is_alive():
+            time.sleep(1 / RATE_HZ)
+            with self._lock:
+                stalled = time.monotonic() - self._ticked > STALL_S
+                if not (stalled and self.tx_on and self.control.armed):
+                    continue
+                if not self.control.killed:
+                    self.control.kill()
+                    self.log.append("KILL: control loop stalled, sending disarm")
+                self._send_disarm()
+
+    def _send_disarm(self) -> None:
+        try:
+            self.ser.write(crsf.pack_channels(crsf.disarmed_channels()))
+            self.sent += 1
+        except (OSError, serial.SerialException):
+            pass
+
+    def _disarm_before_close(self) -> None:
+        for _ in range(5):
+            with self._lock:
+                if not (self.tx_on and self.control.armed):
+                    return
+                self._send_disarm()
+            time.sleep(1 / RATE_HZ)
 
     def tick(self, now: float) -> None:
         self._receive(now)

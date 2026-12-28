@@ -188,6 +188,71 @@ def test_frozen_loop_sends_nothing():
     lk.join(1)
 
 
+class RecordingPort:
+    in_waiting = 0
+
+    def __init__(self):
+        self.sent = []                  # (time, arm channel)
+
+    def write(self, frame):
+        self.sent.append((time.monotonic(), crsf.unpack_channels(frame[3:-1])[4]))
+
+    def close(self):
+        pass
+
+
+def armed_link(nn, **kw):
+    link_mod.Pocket = FakePocket
+    FakePocket.gone, FakePocket.axes = False, radio()
+    port = RecordingPort()
+    lk = link_mod.Link(port, nn, True, "fake", **kw)
+    lk.start()
+    time.sleep(0.05)
+    assert lk.set_tx(True) == "TX ENABLED"
+    FakePocket.axes = radio(arm=HI)
+    time.sleep(0.05)
+    assert port.sent[-1][1] == HI
+    return lk, port
+
+
+def test_loop_frozen_while_armed_sends_disarm_and_stays_killed():
+    class Hung(NNStub):
+        hang = False
+
+        def latest(self):
+            while self.hang:
+                time.sleep(0.005)
+
+    nn = Hung()
+    lk, port = armed_link(nn)
+    nn.hang = True
+    time.sleep(0.3)
+    last_armed = max(t for t, arm in port.sent if arm == HI)
+    first_disarm = min(t for t, arm in port.sent if t > last_armed)
+    assert 0.08 < first_disarm - last_armed < 0.2, first_disarm - last_armed
+    nn.hang = False
+    time.sleep(0.05)
+    assert port.sent[-1][1] == LO and lk.decision.source is Source.KILL
+    lk.stop()
+    lk.join(1)
+
+
+def test_loop_crash_while_armed_sends_disarm():
+    class Broken(NNStub):
+        broken = False
+
+        def latest(self):
+            if self.broken:
+                raise RuntimeError("boom")
+
+    nn = Broken()
+    lk, port = armed_link(nn)
+    nn.broken = True
+    lk.join(1)
+    assert not lk.is_alive() and "boom" in lk.failed
+    assert [arm for _, arm in port.sent[-5:]] == [LO] * 5
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
