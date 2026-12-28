@@ -113,19 +113,20 @@ on, the drone may connect to the Pocket instead.
 ## Run (Linux)
 
 ```sh
-pip install --user textual pyserial
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e '.[tui]'
 sudo usermod -aG dialout,input "$USER"     # then log out and in
 
-python3 host/elrs_tui.py --loopback        # no radio needed
-python3 host/elrs_tui.py                   # listen only
-python3 host/elrs_tui.py --allow-tx        # then press t to transmit
+python3 -m elrs_groundstation --loopback        # no radio needed
+python3 -m elrs_groundstation                   # listen only
+python3 -m elrs_groundstation --allow-tx        # then press t to transmit
 ```
 
 A laptop on battery may go to sleep while you fly, which cuts the link. On
 GNOME, prevent that with:
 
 ```sh
-gnome-session-inhibit --inhibit idle:suspend python3 host/elrs_tui.py --allow-tx
+gnome-session-inhibit --inhibit idle:suspend python3 -m elrs_groundstation --allow-tx
 ```
 
 The default is 115200 baud; `--baud 400000` and `921600` are the other rates
@@ -143,13 +144,15 @@ python3 tests/test_control.py
 
 ## Layout
 
+In `elrs_groundstation/`:
+
 ```
-host/elrs_tui.py   display and keys
-host/link.py       100 Hz loop: read Pocket, decide, send
-host/control.py    who is in control, and all safety rules
-host/pocket.py     Pocket USB joystick reader
-host/nn_stub.py    where the neural net plugs in
-host/crsf.py       CRSF encoding and parsing
+elrs_tui.py   display and keys
+link.py       100 Hz loop: read Pocket, decide, send
+control.py    who is in control, and all safety rules
+pocket.py     Pocket USB joystick reader
+nn_stub.py    where the neural net plugs in
+crsf.py       CRSF encoding and parsing
 ```
 
 To connect a real net, replace `NNStub` with an object whose `latest()`

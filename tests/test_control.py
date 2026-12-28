@@ -7,15 +7,15 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "host"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import crsf  # noqa: E402
-import link as link_mod  # noqa: E402
-import pocket as pocket_mod  # noqa: E402
-from control import Control, Source  # noqa: E402
-from crsf import CH_MAX as HI, CH_MID as MID, CH_MIN as LO  # noqa: E402
-from elrs_tui import ElrsApp, open_loopback  # noqa: E402
-from nn_stub import NNStub, Sticks  # noqa: E402
+from elrs_groundstation import crsf  # noqa: E402
+from elrs_groundstation import link as link_mod  # noqa: E402
+from elrs_groundstation import pocket as pocket_mod  # noqa: E402
+from elrs_groundstation.control import Control, Source  # noqa: E402
+from elrs_groundstation.crsf import CH_MAX as HI, CH_MID as MID, CH_MIN as LO  # noqa: E402
+from elrs_groundstation.elrs_tui import ElrsApp, open_loopback  # noqa: E402
+from elrs_groundstation.nn_stub import NNStub, Sticks  # noqa: E402
 
 
 def radio(arm=LO, takeover=LO, throttle=700):

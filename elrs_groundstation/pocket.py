@@ -14,7 +14,7 @@ import os
 import struct
 from pathlib import Path
 
-from crsf import CH_MAX, CH_MIN
+from .crsf import CH_MAX, CH_MIN
 
 SYSFS = Path("/sys/class/input")
 EDGETX_USB_ID = ("1209", "4f54")

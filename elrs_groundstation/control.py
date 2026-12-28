@@ -18,8 +18,8 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 
-from crsf import CH_MAX, CH_MID, CH_MIN, disarmed_channels
-from nn_stub import Sticks
+from .crsf import CH_MAX, CH_MID, CH_MIN, disarmed_channels
+from .nn_stub import Sticks
 
 ARM, TAKEOVER = 4, 6                    # list indexes of CH5 and CH7
 TAKEOVER_HIGH = 1400                    # above the middle of a 3-way switch

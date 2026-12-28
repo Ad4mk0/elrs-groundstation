@@ -12,9 +12,9 @@ from collections import Counter, deque
 
 import serial
 
-import crsf
-from control import Control, Decision, Source
-from pocket import Pocket, find_pocket
+from . import crsf
+from .control import Control, Decision, Source
+from .pocket import Pocket, find_pocket
 
 RATE_HZ = 100
 
