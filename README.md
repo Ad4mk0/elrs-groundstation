@@ -160,5 +160,17 @@ nn_stub.py    where the neural net plugs in
 crsf.py       CRSF encoding and parsing
 ```
 
+## Use from another program
+
+```sh
+pip install "elrs-groundstation @ https://github.com/Ad4mk0/elrs-groundstation/archive/refs/tags/<tag>.tar.gz"
+```
+
+`elrs_groundstation.link.Link` is the whole control path without the display.
+The built-in Pocket reader is Linux only. On macOS, or with another
+controller, pass `open_input`: a function returning an object with `name`,
+`read()` and `close()` (see `StickInput` in `link.py`), or None if nothing is
+connected yet.
+
 To connect a real net, replace `NNStub` with an object whose `latest()`
 returns the newest `Sticks` without blocking.

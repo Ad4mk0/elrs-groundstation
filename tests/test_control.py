@@ -285,6 +285,22 @@ def test_loop_crash_while_armed_sends_disarm():
     assert [arm for _, arm in port.sent[-5:]] == [LO] * 5
 
 
+def test_custom_input_replaces_the_usb_pocket():
+    class Custom(FakePocket):
+        def __init__(self):
+            self.name = "custom"
+
+        def read(self):
+            return radio(throttle=1234)
+
+    lk = link_mod.Link(RecordingPort(), NNStub(), False, open_input=Custom)
+    lk.start()
+    time.sleep(0.05)
+    assert lk.pocket_name == "custom" and lk.decision.channels[2] == 1234
+    lk.stop()
+    lk.join(1)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

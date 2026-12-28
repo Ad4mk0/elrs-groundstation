@@ -11,6 +11,8 @@ from __future__ import annotations
 import threading
 import time
 from collections import Counter, deque
+from collections.abc import Callable
+from typing import Protocol
 
 import serial
 
@@ -22,9 +24,23 @@ RATE_HZ = 100
 STALL_S = 0.1
 
 
+class StickInput(Protocol):
+    """A controller. `read()` gives CH1..CH8 in CRSF units, OSError once lost.
+
+    It is called from the control loop's thread and must not block.
+    """
+
+    name: str
+
+    def read(self) -> list[int]: ...
+
+    def close(self) -> None: ...
+
+
 class Link(threading.Thread):
     def __init__(self, ser, nn, allow_tx: bool, joystick: str | None = None,
-                 deadman: bool = False) -> None:
+                 deadman: bool = False,
+                 open_input: Callable[[], StickInput | None] | None = None) -> None:
         super().__init__(name="ControlLoop", daemon=True)
         self.ser, self.nn, self.allow_tx = ser, nn, allow_tx
         self.control = Control(deadman)
@@ -38,7 +54,8 @@ class Link(threading.Thread):
         self.pocket_name = ""
         self.log: deque[str] = deque(maxlen=500)
         self._joystick = joystick
-        self._pocket: Pocket | None = None
+        self._open_input = open_input or self._open_pocket
+        self._pocket: StickInput | None = None
         self._axes: list[int] | None = None
         self._next_scan = 0.0
         self._last_problem = ""
@@ -150,16 +167,19 @@ class Link(threading.Thread):
                 except serial.SerialTimeoutException:
                     self.ser.reset_output_buffer()  # drop it, never queue old frames
 
+    def _open_pocket(self) -> StickInput | None:
+        path = self._joystick or find_pocket()
+        return Pocket(path) if path else None
+
     def _read_pocket(self, now: float) -> list[int] | None:
         try:
             if self._pocket is None:
                 if now < self._next_scan:
                     return None
                 self._next_scan = now + 1.0
-                path = self._joystick or find_pocket()
-                if path is None:
+                self._pocket = self._open_input()
+                if self._pocket is None:
                     return None
-                self._pocket = Pocket(path)
                 self.pocket_name = self._pocket.name
                 self._last_problem = ""
                 self.log.append(f"Pocket connected: {self.pocket_name}")
