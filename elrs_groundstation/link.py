@@ -23,10 +23,11 @@ STALL_S = 0.1
 
 
 class Link(threading.Thread):
-    def __init__(self, ser, nn, allow_tx: bool, joystick: str | None = None) -> None:
+    def __init__(self, ser, nn, allow_tx: bool, joystick: str | None = None,
+                 deadman: bool = False) -> None:
         super().__init__(name="ControlLoop", daemon=True)
         self.ser, self.nn, self.allow_tx = ser, nn, allow_tx
-        self.control = Control()
+        self.control = Control(deadman)
         self.decision = Decision(None, Source.NO_POCKET)
         self.tx_on = False
         self.link_stats: crsf.LinkStats | None = None

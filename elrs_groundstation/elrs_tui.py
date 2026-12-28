@@ -31,7 +31,7 @@ from .link import Link
 from .nn_stub import NNStub
 
 BAUDS = (115200, 400000, 921600)        # rates an ELRS transmitter looks for
-NAMES = ("roll", "pitch", "throttle", "yaw", "ARM", "mode", "takeover", "spare")
+NAMES = ("roll", "pitch", "throttle", "yaw", "ARM", "mode", "takeover", "deadman")
 HELP = "t TX on/off · k KILL · c clear kill · q quit"
 
 
@@ -153,6 +153,8 @@ def main() -> None:
     ap.add_argument("--baud", type=int, choices=BAUDS, default=115200)
     ap.add_argument("--joystick", help="/dev/input/eventN (default: find the Pocket)")
     ap.add_argument("--allow-tx", action="store_true", help="allow the t key to transmit")
+    ap.add_argument("--deadman", action="store_true",
+                    help="CH8 must be held HIGH to stay armed; releasing it disarms")
     ap.add_argument("--loopback", action="store_true", help="no radio: echo frames back")
     a = ap.parse_args()
 
@@ -167,7 +169,7 @@ def main() -> None:
         except serial.SerialException as e:
             sys.exit(str(e))
         where = f"{port} @ {a.baud}"
-    ElrsApp(Link(ser, NNStub(), a.allow_tx, a.joystick), where).run()
+    ElrsApp(Link(ser, NNStub(), a.allow_tx, a.joystick, a.deadman), where).run()
 
 
 if __name__ == "__main__":

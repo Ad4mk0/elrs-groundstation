@@ -18,8 +18,8 @@ from elrs_groundstation.elrs_tui import ElrsApp, open_loopback  # noqa: E402
 from elrs_groundstation.nn_stub import NNStub, Sticks  # noqa: E402
 
 
-def radio(arm=LO, takeover=LO, throttle=700):
-    return [1000, 900, throttle, 1100, arm, LO, takeover, LO]
+def radio(arm=LO, takeover=LO, throttle=700, deadman=LO):
+    return [1000, 900, throttle, 1100, arm, LO, takeover, deadman]
 
 
 def net(at, **kw):
@@ -94,6 +94,38 @@ def test_kill_latches_low_arm_and_needs_switch_off():
     assert c.step(None, None, 1).channels == crsf.disarmed_channels()
     assert not c.clear_kill(None) and not c.clear_kill(radio(arm=HI))
     assert c.clear_kill(radio())
+
+
+def test_deadman_release_disarms_even_with_nn_flying_and_latches():
+    c = Control(deadman=True)
+    c.step(radio(), None, 0)
+    assert c.step(radio(HI, HI, deadman=HI), net(1), 1).source is Source.NN
+    d = c.step(radio(HI, HI), net(1), 1)
+    assert d.source is Source.DEADMAN and d.channels == crsf.disarmed_channels()
+    assert c.step(radio(HI, deadman=HI), None, 1).source is Source.DEADMAN
+    assert c.step(radio(), None, 1).source is Source.PILOT
+    assert c.step(radio(HI, deadman=HI), None, 1).channels[4] == HI
+
+
+def test_deadman_must_be_held_before_arming():
+    c = Control(deadman=True)
+    c.step(radio(), None, 0)
+    assert c.step(radio(HI), None, 1).channels[4] == LO
+    assert c.step(radio(HI, deadman=HI), None, 1).channels[4] == LO
+
+
+def test_deadman_treats_lost_pocket_as_released():
+    c = Control(deadman=True)
+    c.step(radio(), None, 0)
+    c.step(radio(HI, deadman=HI), None, 1)
+    assert c.step(None, None, 1).channels == crsf.disarmed_channels()
+    assert c.step(radio(HI, deadman=HI), None, 1).channels[4] == LO
+
+
+def test_lost_pocket_while_disarmed_stays_silent_with_deadman():
+    c = Control(deadman=True)
+    c.step(radio(), None, 0)
+    assert c.step(None, None, 1).channels is None
 
 
 def test_axis_scaling():

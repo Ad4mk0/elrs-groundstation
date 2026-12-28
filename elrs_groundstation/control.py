@@ -5,7 +5,7 @@ Channel plan (set up in the Pocket's model):
     CH5    arm            HIGH = armed (ELRS convention)
     CH6    flight mode
     CH7    takeover       HIGH = neural net, anything else = pilot
-    CH8    spare
+    CH8    deadman        optional: HIGH = held
 
 `step()` returns None for "transmit nothing". ELRS then goes quiet and the
 drone runs its own failsafe, which is the right answer when the pilot's
@@ -21,8 +21,8 @@ from enum import Enum
 from .crsf import CH_MAX, CH_MID, CH_MIN, disarmed_channels
 from .nn_stub import Sticks
 
-ARM, TAKEOVER = 4, 6                    # list indexes of CH5 and CH7
-TAKEOVER_HIGH = 1400                    # above the middle of a 3-way switch
+ARM, TAKEOVER, DEADMAN = 4, 6, 7        # list indexes of CH5, CH7 and CH8
+SWITCH_HIGH = 1400                    # above the middle of a 3-way switch
 NN_TIMEOUT_S = 0.2
 
 
@@ -30,6 +30,7 @@ class Source(Enum):
     PILOT = "PILOT"
     NN = "NEURAL NET"
     KILL = "KILL"
+    DEADMAN = "DEADMAN RELEASED"
     NO_POCKET = "NO POCKET"
     ARM_CHECK = "ARM SWITCH IS ON"
 
@@ -51,7 +52,9 @@ def _nn_channels(s: Sticks | None, now: float) -> list[int] | None:
 
 
 class Control:
-    def __init__(self) -> None:
+    def __init__(self, deadman: bool = False) -> None:
+        self.deadman = deadman
+        self._released = False          # latched until the arm switch is off
         self.killed = False
         self.armed = False              # arm state in the latest decision
         self._arm_seen_low = False
@@ -69,12 +72,21 @@ class Control:
 
     def step(self, pocket: list[int] | None, nn: Sticks | None,
              now: float) -> Decision:
+        if self.deadman and self.armed and (
+                pocket is None or pocket[DEADMAN] < SWITCH_HIGH):
+            self._released = True
         self.armed = False
         if pocket is None:
             self._arm_seen_low = self._nn_ready = False
         if self.killed:
             self._nn_ready = False
             return Decision(disarmed_channels(), Source.KILL)
+        if self._released:
+            if pocket is None or pocket[ARM] > CH_MID:
+                self._nn_ready = False
+                return Decision(disarmed_channels(), Source.DEADMAN,
+                                "switch arm off to reset")
+            self._released = False
         if pocket is None:
             return Decision(None, Source.NO_POCKET, "not transmitting")
 
@@ -84,12 +96,17 @@ class Control:
                 return Decision(None, Source.ARM_CHECK,
                                 "switch arm off on the Pocket first")
             self._arm_seen_low = True
+        if self.deadman and arm and pocket[DEADMAN] < SWITCH_HIGH:
+            self._released = True
+            self._nn_ready = False
+            return Decision(disarmed_channels(), Source.DEADMAN,
+                            "hold the deadman before arming")
 
         ch = list(pocket[:8]) + [CH_MIN] * 8
         ch[ARM] = CH_MAX if arm else CH_MIN
         self.armed = arm
 
-        if pocket[TAKEOVER] < TAKEOVER_HIGH:
+        if pocket[TAKEOVER] < SWITCH_HIGH:
             self._nn_ready = True
             return Decision(ch, Source.PILOT)
 
