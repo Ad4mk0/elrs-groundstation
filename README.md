@@ -45,7 +45,6 @@ What the app does:
 | Takeover switch at neural net | net gets CH1-4 only; arm and mode stay on the Pocket |
 | Net stops for 0.2 s or sends bad values | Pocket flies; flip the switch back and forth to retry |
 | Pocket unplugged | sends nothing, so the drone's failsafe runs |
-| `--deadman`: CH8 released, or Pocket unplugged, while armed | sends disarm until the arm switch is off. **Motors stop.** |
 | Arm switch already on at start or reconnect | sends nothing until it is off |
 | `k` | sends disarm until cleared with `c` (arm switch must be off). **Motors stop.** |
 | Control loop freezes while armed | sends disarm after 0.1 s and stays killed until `c`. **Motors stop.** |
@@ -78,7 +77,7 @@ Make a separate model with internal and external RF off, then choose
 | CH5 | arm, HIGH = armed (ELRS convention) |
 | CH6 | flight mode |
 | CH7 | takeover, HIGH = neural net |
-| CH8 | deadman, HIGH = held (only with `--deadman`) |
+| CH8 | spare |
 
 ## XR1 Nano
 
@@ -133,9 +132,6 @@ gnome-session-inhibit --inhibit idle:suspend python3 -m elrs_groundstation --all
 
 The default is 115200 baud; `--baud 400000` and `921600` are the other rates
 an ELRS transmitter looks for.
-
-With `--deadman`, map a momentary switch to CH8 and hold it to fly. Test it with
-the props off.
 
 Keys: `t` TX on/off, `k` kill, `c` clear kill, `q` quit. TX-off and quit are
 refused while armed.

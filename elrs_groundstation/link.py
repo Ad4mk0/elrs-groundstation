@@ -39,11 +39,10 @@ class StickInput(Protocol):
 
 class Link(threading.Thread):
     def __init__(self, ser, nn, allow_tx: bool, joystick: str | None = None,
-                 deadman: bool = False,
                  open_input: Callable[[], StickInput | None] | None = None) -> None:
         super().__init__(name="ControlLoop", daemon=True)
         self.ser, self.nn, self.allow_tx = ser, nn, allow_tx
-        self.control = Control(deadman)
+        self.control = Control()
         self.decision = Decision(None, Source.NO_POCKET)
         self.tx_on = False
         self.link_stats: crsf.LinkStats | None = None
